@@ -1,0 +1,150 @@
+"""Supervisor / triage node.
+
+Uses JSON prompt parsing instead of with_structured_output() to avoid
+provider-specific tool-call conflicts (Groq rejects schema-as-tool on
+some models; OpenAI structured output has its own quirks).
+"""
+from __future__ import annotations
+
+import json
+import re
+from typing import Literal, Optional
+
+from pydantic import BaseModel, Field
+
+from app.config import settings
+from app.llm import get_llm
+from app.logger import triage_log as log
+from app.state import CopilotState
+
+Category = Literal["billing", "technical", "account", "general"]
+_MAX_ROUTES = 2
+
+
+class Triage(BaseModel):
+    category: Category
+    confidence: Literal["high", "low"]
+
+
+class Assessment(BaseModel):
+    adequate: bool
+    fallback_lane: Optional[Category] = None
+
+
+def _parse_json(text: str, model):
+    """Extract JSON from LLM response and parse into model, with fallback."""
+    # Strip markdown code fences if present.
+    text = re.sub(r"```(?:json)?\s*|\s*```", "", text).strip()
+    # Find first {...} block.
+    m = re.search(r"\{.*\}", text, re.DOTALL)
+    if m:
+        try:
+            return model(**json.loads(m.group()))
+        except Exception:
+            pass
+    return None
+
+
+def triage_node(state: CopilotState) -> dict:
+    last = state["messages"][-1].content
+    log.info("── TRIAGE ── query=%r", last[:120])
+
+    # Build a short prior-context snippet so triage can classify follow-up replies
+    # like "business" or "yes" correctly relative to what was asked before.
+    prior_msgs = [m for m in state["messages"][:-1] if m.type in ("human", "ai")][-4:]
+    context_lines = []
+    for m in prior_msgs:
+        role = "Customer" if m.type == "human" else "Agent"
+        context_lines.append(f"{role}: {m.content[:200]}")
+    context_block = "\n".join(context_lines)
+    context_section = f"\nConversation so far:\n{context_block}\n" if context_block else ""
+
+    prompt = (
+        "Classify the LATEST customer message into a support category. "
+        "Use the conversation context to resolve short follow-up replies (e.g. a plan name "
+        "after the agent listed plans → account; an invoice number after asking about refunds → billing).\n"
+        "Reply with ONLY valid JSON, no other text.\n\n"
+        "JSON format: {\"category\": \"<billing|technical|account|general>\", \"confidence\": \"<high|low>\"}\n\n"
+        "IMPORTANT: Any 'how do I…', 'steps to…', 'where do I…', or other procedural / "
+        "instructional question is ALWAYS 'technical' — even if it concerns billing, payments, "
+        "or account settings — because those answers come from the knowledge base. "
+        "Only classify as billing or account when the customer wants you to TAKE AN ACTION "
+        "on THEIR account (issue a refund, change their plan, cancel), not when they ask how to do something.\n\n"
+        "billing   = take action on charges/invoices/payments: issue a refund, dispute a charge\n"
+        "technical = how-to questions, procedural steps, errors, troubleshooting (answer from knowledge base)\n"
+        "account   = take action on the account: change plan, cancel, reactivate, plan selection replies\n"
+        "general   = greetings, out-of-scope, anything else\n"
+        f"{context_section}"
+        f"\nLatest message: {last}"
+    )
+    raw = get_llm("fast").invoke(prompt).content
+    result = _parse_json(raw, Triage)
+    if result is None:
+        log.warning("Triage JSON parse failed on %r — falling back to general", raw[:80])
+        result = Triage(category="general", confidence="low")
+
+    log.info("── TRIAGE ── routed to=%s confidence=%s", result.category, result.confidence)
+    return {
+        "category": result.category,
+        "question": last,
+        "route_count": 0,
+    }
+
+
+def assess_node(state: CopilotState) -> dict:
+    """Run after a worker. Check adequacy and optionally pick a fallback lane."""
+    route_count = state.get("route_count", 0)
+    answer = state.get("answer", "")
+    category = state.get("category", "?")
+
+    if not answer and not any(m.type == "ai" and m.content for m in state.get("messages", [])):
+        log.warning("── ASSESS ── worker=%s produced no answer → re-routing to general", category)
+        return {"category": "general", "route_count": route_count + 1}
+
+    failure_markers = [
+        "couldn't find", "don't have", "no relevant", "unable to",
+        "i apologize", "sorry, i", "not sure",
+    ]
+    if not any(m in answer.lower() for m in failure_markers):
+        log.info("── ASSESS ── worker=%s adequate=True route_count=%d", category, route_count + 1)
+        return {"route_count": route_count + 1}
+
+    log.info("── ASSESS ── worker=%s failure markers detected — asking LLM", category)
+    prompt = (
+        "A customer asked: {q}\n\nThe agent replied: {a}\n\n"
+        "Was this a useful, complete answer? Reply with ONLY valid JSON:\n"
+        "{{\"adequate\": <true|false>, \"fallback_lane\": \"<billing|technical|account|general|null>\"}}"
+    ).format(q=state.get("question", ""), a=answer[:600])
+
+    try:
+        raw = get_llm("fast").invoke(prompt).content
+        verdict = _parse_json(raw, Assessment)
+        if verdict and not verdict.adequate and verdict.fallback_lane:
+            log.warning("── ASSESS ── adequate=False → re-routing to %s", verdict.fallback_lane)
+            return {"category": verdict.fallback_lane, "route_count": route_count + 1}
+        log.info("── ASSESS ── adequate=True (LLM verdict) route_count=%d", route_count + 1)
+    except Exception:  # noqa: BLE001
+        pass
+
+    return {"route_count": route_count + 1}
+
+
+def route_from_triage(
+    state: CopilotState,
+) -> Literal["billing_agent", "rag", "account_agent", "general"]:
+    return {
+        "billing": "billing_agent",
+        "technical": "rag",
+        "account": "account_agent",
+        "general": "general",
+    }[state["category"]]
+
+
+def route_from_assess(
+    state: CopilotState,
+) -> Literal["billing_agent", "rag", "account_agent", "general", "__end__"]:
+    if state.get("route_count", 0) >= _MAX_ROUTES:
+        return "__end__"
+    if not state.get("answer"):
+        return route_from_triage(state)
+    return "__end__"

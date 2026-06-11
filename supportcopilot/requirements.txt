@@ -1,0 +1,38 @@
+# --- LangGraph / LangChain (tested on langgraph 1.x) ---
+langgraph>=1.0.0
+langchain>=0.3.0
+langchain-core>=1.0.0
+langchain-community>=0.3.0
+langchain-groq>=1.0.0
+langchain-huggingface>=0.3.0
+langchain-text-splitters>=0.3.0
+
+# --- Embeddings / retrieval ---
+sentence-transformers>=3.0.0
+faiss-cpu>=1.8.0
+rank-bm25>=0.2.2
+
+# --- Durable persistence (SQLite checkpointer + sqlite-vec semantic store) ---
+langgraph-checkpoint-sqlite>=2.0.0
+aiosqlite>=0.19.0
+
+# --- Web search fallback (optional) ---
+langchain-tavily>=0.2.0
+
+# --- Observability ---
+langsmith>=0.3.0
+
+# --- API backend ---
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+
+# --- UI (frontend talks to the API over HTTP) ---
+streamlit>=1.39.0
+requests>=2.31.0
+
+# --- Misc ---
+python-dotenv>=1.0.0
+pydantic>=2.8.0
+
+# --- Dev / tests ---
+pytest>=8.0.0

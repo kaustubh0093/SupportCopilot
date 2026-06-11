@@ -1,0 +1,50 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: supportcopilot:latest
+    container_name: supportcopilot-api
+    command: ["uvicorn", "app.api:app", "--host", "0.0.0.0", "--port", "8000"]
+    env_file:
+      - .env
+    environment:
+      DATA_DIR: /app/data
+      FAISS_INDEX_PATH: /app/data/faiss_index
+      PERSISTENCE_BACKEND: sqlite
+    ports:
+      - "8000:8000"
+    volumes:
+      - copilot-data:/app/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    restart: unless-stopped
+
+  ui:
+    # Reuse the same image; just run Streamlit instead of uvicorn.
+    image: supportcopilot:latest
+    container_name: supportcopilot-ui
+    command:
+      - streamlit
+      - run
+      - app/ui_streamlit.py
+      - --server.port=8501
+      - --server.address=0.0.0.0
+    env_file:
+      - .env
+    environment:
+      # UI talks to the API service over the compose network.
+      API_URL: http://api:8000
+    ports:
+      - "8501:8501"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  copilot-data:

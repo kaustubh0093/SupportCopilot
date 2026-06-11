@@ -1,0 +1,13 @@
+.venv/
+**/__pycache__/
+**/*.pyc
+.pytest_cache/
+.git/
+.gitignore
+.env
+*.md
+support-copilot-architecture.html
+data/faiss_index/
+data/*.sqlite
+data/*.db
+.cache/
