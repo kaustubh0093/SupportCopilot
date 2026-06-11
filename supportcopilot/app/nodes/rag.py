@@ -1,13 +1,4 @@
-r"""Agentic RAG, expressed as a subgraph (NB 05-07, 09).
 
-Flow:
-  retrieve -> grade_documents -> (generate | rewrite -> retrieve ...)
-                                          \-> web_search (fallback) -> generate
-  generate -> grade_answer -> (END | rewrite ...)
-
-The subgraph shares CopilotState with the parent graph, so it reads
-state["question"] and writes state["answer"]/["citations"].
-"""
 from __future__ import annotations
 
 from typing import Literal

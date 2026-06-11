@@ -1,9 +1,4 @@
-"""Supervisor / triage node.
 
-Uses JSON prompt parsing instead of with_structured_output() to avoid
-provider-specific tool-call conflicts (Groq rejects schema-as-tool on
-some models; OpenAI structured output has its own quirks).
-"""
 from __future__ import annotations
 
 import json
@@ -65,14 +60,18 @@ def triage_node(state: CopilotState) -> dict:
         "after the agent listed plans → account; an invoice number after asking about refunds → billing).\n"
         "Reply with ONLY valid JSON, no other text.\n\n"
         "JSON format: {\"category\": \"<billing|technical|account|general>\", \"confidence\": \"<high|low>\"}\n\n"
-        "IMPORTANT: Any 'how do I…', 'steps to…', 'where do I…', or other procedural / "
-        "instructional question is ALWAYS 'technical' — even if it concerns billing, payments, "
-        "or account settings — because those answers come from the knowledge base. "
-        "Only classify as billing or account when the customer wants you to TAKE AN ACTION "
-        "on THEIR account (issue a refund, change their plan, cancel), not when they ask how to do something.\n\n"
-        "billing   = take action on charges/invoices/payments: issue a refund, dispute a charge\n"
-        "technical = how-to questions, procedural steps, errors, troubleshooting (answer from knowledge base)\n"
-        "account   = take action on the account: change plan, cancel, reactivate, plan selection replies\n"
+        "Decide using these rules, in order:\n"
+        "1. If the customer asks about THEIR OWN account data — their plan, their charges, "
+        "their invoices, their seats, their status, their payment method — route to 'account' "
+        "(plan/seats/status questions) or 'billing' (invoice/charge/payment questions). "
+        "This applies to READS ('what is my plan?', 'show my invoices') AND actions "
+        "('change my plan', 'refund this'). These answers come from the customer's record, NOT the knowledge base.\n"
+        "2. A GENERIC 'how do I…', 'steps to…', 'where do I…' procedural question with no reference "
+        "to the customer's own data is 'technical' — even if it concerns billing or account settings — "
+        "because those answers come from the knowledge base.\n\n"
+        "billing   = the customer's own charges/invoices/payments — view invoices, issue a refund, dispute a charge\n"
+        "technical = generic how-to questions, procedural steps, errors, troubleshooting (answer from knowledge base)\n"
+        "account   = the customer's own subscription — view/change plan, seats, cancel, reactivate, plan selection replies\n"
         "general   = greetings, out-of-scope, anything else\n"
         f"{context_section}"
         f"\nLatest message: {last}"

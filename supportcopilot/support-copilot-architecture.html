@@ -591,7 +591,7 @@ body::after {
   line-height: 1.65;
   color: var(--text);
   pointer-events: none;
-  box-shadow: 0 16px 48px rgba(0,0,0,0.6), 0 0 0 1px rgba(255,255,255,0.04) inset;
+  box-shadow: 0 16px 48px rgba(245, 240, 240, 0.6), 0 0 0 1px rgba(255,255,255,0.04) inset;
 }
 .tip-badge {
   display: inline-block;
@@ -671,7 +671,7 @@ body::after {
 
 <!-- ═══════ HEADER ═══════ -->
 <header class="header">
-  <div class="header-eyebrow">LangGraph Multi-Agent System</div>
+  <div class="header-eyebrow">LangGraph Multi-Agent System · PostgreSQL · Role-Based Access</div>
   <h1>Support Copilot Architecture</h1>
   <p>Hover nodes for details · live flow trace · animated data paths</p>
 </header>
@@ -772,7 +772,7 @@ body::after {
         </div>
         <div class="node-desc">
           LLM classifies into <strong>billing | technical | account | general</strong>.<br>
-          Uses last 4 messages for context. Falls back to "general" on parse error.
+          A customer's <em>own</em> plan/invoice <strong>reads</strong> go to account/billing (Postgres) — only generic how-to questions go to RAG. Uses last 4 messages for context.
         </div>
         <span class="node-tag">meta · classifier</span>
       </div>
@@ -796,10 +796,10 @@ body::after {
             <div class="node n-worker" id="n-billing" data-tip="billing" style="animation-delay:.32s">
               <div class="node-title"><div class="node-icon">💳</div>billing_agent</div>
               <div class="node-desc">
-                Tool loop: <code>lookup_invoices</code> → <code>issue_refund</code>.<br>
-                Issues refunds immediately. Never asks for clarification.
+                Postgres tools: <code>lookup_invoices</code> → <code>issue_refund</code>.<br>
+                Customer refund → <strong>queued</strong> for admin; admin refund → inline gate. Never quotes amounts from memory.
               </div>
-              <span class="node-tag">worker · tools</span>
+              <span class="node-tag">worker · DB · role-aware</span>
             </div>
 
             <!-- RAG -->
@@ -837,10 +837,10 @@ body::after {
               <div class="node n-worker" id="n-account" data-tip="account" style="animation-delay:.40s">
                 <div class="node-title"><div class="node-icon">👤</div>account_agent</div>
                 <div class="node-desc">
-                  <code>list_plans</code> → <code>change_plan</code><br>
-                  Cancel / reactivate / upgrade — no confirmation prompts.
+                  Postgres tools: <code>get_account_plan</code>, <code>change_plan</code>, cancel/reactivate.<br>
+                  <strong>Admin</strong> also gets <code>find_customer</code> lookups. Scope guard blocks customers from other accounts.
                 </div>
-                <span class="node-tag">worker · tools</span>
+                <span class="node-tag">worker · DB · role-aware</span>
               </div>
               <div class="node n-worker" id="n-general" data-tip="general" style="animation-delay:.44s">
                 <div class="node-title"><div class="node-icon">💬</div>general</div>
@@ -981,11 +981,39 @@ body::after {
       <div class="info-card" style="animation-delay:.50s">
         <h3>👤 Account Agent Tools</h3>
         <ul>
-          <li><code>list_available_plans</code></li>
-          <li><code>change_plan</code></li>
-          <li><code>cancel_account</code></li>
-          <li><code>reactivate_account</code></li>
-          <li>No confirmation prompts — acts on clear intent</li>
+          <li><code>get_account_plan</code> · <code>list_available_plans</code></li>
+          <li><code>change_plan</code> · <code>cancel_account</code> · <code>reactivate_account</code></li>
+          <li>All read/write <strong>PostgreSQL</strong> via <code>app/data_layer.py</code></li>
+          <li>Admin-only: <code>find_customer</code>, <code>get_customer_account</code>, <code>lookup_customer_invoices</code></li>
+        </ul>
+      </div>
+      <div class="info-card" style="animation-delay:.58s">
+        <h3>👥 Role-Based Access</h3>
+        <ul>
+          <li><code>role</code> + <code>target_customer_id</code> passed per request</li>
+          <li><strong>Customer</strong>: only their own account; can't see others</li>
+          <li><strong>Admin</strong>: query any customer by name or id</li>
+          <li>Deterministic <code>customer_scope_violation()</code> guard — refuses other-customer requests before the LLM answers (no prompt-injection bypass)</li>
+          <li>UI exposes separate <strong>Customer</strong> and <strong>Admin</strong> pages</li>
+        </ul>
+      </div>
+      <div class="info-card" style="animation-delay:.66s">
+        <h3>🔐 HITL Approval Queue</h3>
+        <ul>
+          <li>Customer risky action → row in <code>pending_approvals</code> (status pending)</li>
+          <li>Customer is told "submitted for review #N" — nothing executes yet</li>
+          <li>Admin reviews via <code>/admin/approvals</code> and approves/rejects</li>
+          <li>On approve, the queued tool runs against Postgres</li>
+          <li>Admin's own risky actions use the inline <code>interrupt()</code> gate</li>
+        </ul>
+      </div>
+      <div class="info-card" style="animation-delay:.74s">
+        <h3>🗄️ PostgreSQL Data</h3>
+        <ul>
+          <li>Tables: <code>customers</code>, <code>invoices</code>, <code>plans</code>, <code>account_events</code>, <code>pending_approvals</code></li>
+          <li>Connection via <code>DATABASE_URL</code> (psycopg + pool)</li>
+          <li>Seeded with ~600 customers / ~1,700 invoices (synthetic)</li>
+          <li>Agents answer only from tool results — no fabricated data</li>
         </ul>
       </div>
     </div>
@@ -1032,14 +1060,15 @@ const tips = {
     </ul>`
   },
   billing: {
-    badge: 'Worker · Tool Agent',
+    badge: 'Worker · DB Tools · Role-Aware',
     title: 'billing_agent',
     body: `<ul>
-      <li>Tool loop via <code>run_tool_agent</code> helper</li>
-      <li>Always calls <code>lookup_invoices</code> first</li>
-      <li>Issues refunds immediately — no justification</li>
-      <li>Infers amount from named invoice or uses most recent</li>
-      <li>Never stalls with clarifying questions</li>
+      <li>Tools query <strong>PostgreSQL</strong> — never quotes amounts from memory</li>
+      <li>Always calls <code>lookup_invoices</code> first for facts</li>
+      <li><strong>Customer</strong> refund → written to <code>pending_approvals</code> for an admin</li>
+      <li><strong>Admin</strong> refund → inline approve/reject gate</li>
+      <li>Admins also get <code>lookup_customer_invoices(id)</code></li>
+      <li>Scope guard blocks a customer asking about another account</li>
     </ul>`
   },
   rag: {
@@ -1055,13 +1084,14 @@ const tips = {
     </ul>`
   },
   account: {
-    badge: 'Worker · Tool Agent',
+    badge: 'Worker · DB Tools · Role-Aware',
     title: 'account_agent',
     body: `<ul>
-      <li>Tools: <code>list_plans</code>, <code>change_plan</code>, <code>cancel_account</code>, <code>reactivate_account</code></li>
-      <li>Lists plans first if upgrading to unknown plan name</li>
-      <li>Cancel/reactivate immediately when intent is clear</li>
-      <li>Never fabricates confirmations</li>
+      <li>Tools query <strong>PostgreSQL</strong>: <code>get_account_plan</code>, <code>change_plan</code>, <code>cancel_account</code>, <code>reactivate_account</code></li>
+      <li>Never states plan/price/seats from memory — only from tool results</li>
+      <li><strong>Admin</strong>: <code>find_customer(name)</code>, <code>get_customer_account(id)</code> — look up anyone</li>
+      <li><strong>Customer</strong>: scoped to own account; deterministic guard refuses other-customer queries (by name or id)</li>
+      <li>Risky actions follow the role-based HITL path</li>
     </ul>`
   },
   general: {

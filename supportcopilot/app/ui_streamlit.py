@@ -10,39 +10,6 @@ import streamlit as st
 API_URL = os.environ.get("API_URL", "http://localhost:8000")
 
 st.set_page_config(page_title="SupportCopilot", page_icon="🛟", layout="centered")
-st.title("🛟 SupportCopilot")
-st.caption("LangGraph copilot · RAG + multi-agent + memory + HITL · via FastAPI")
-
-
-# --- session setup --------------------------------------------------------
-if "thread_id" not in st.session_state:
-    st.session_state.thread_id = f"thread-{uuid.uuid4().hex[:8]}"
-if "history" not in st.session_state:
-    st.session_state.history = []          # list[(role, text)]
-if "pending_interrupt" not in st.session_state:
-    st.session_state.pending_interrupt = None
-
-with st.sidebar:
-    st.subheader("Session")
-    customer_id = st.selectbox(
-        "Customer", ["demo", "cust-001", "cust-002","cust-003", "cust-004", "cust-005"], index=0,
-        help="Scopes long-term memory. Each customer has separate memories.",
-    )
-    st.text_input("Thread ID", value=st.session_state.thread_id, disabled=True)
-    st.text_input("API URL", value=API_URL, disabled=True)
-    if st.button("🆕 New conversation"):
-        st.session_state.thread_id = f"thread-{uuid.uuid4().hex[:8]}"
-        st.session_state.history = []
-        st.session_state.pending_interrupt = None
-        st.rerun()
-    st.markdown("---")
-    st.markdown(
-        "**Try:**\n"
-        "- _How do I reset my password?_ (RAG)\n"
-        "- _I was double charged, I want a refund_ (HITL)\n"
-        "- _What plan am I on?_ (account)\n"
-        "- _i want to see the details of my invoices and billing history_(billings)\n"
-    )
 
 
 # --- API calls ------------------------------------------------------------
@@ -55,8 +22,31 @@ def api_post(path: str, payload: dict) -> dict:
         return {"status": "error", "error": str(exc)}
 
 
+def api_get(path: str, params: dict | None = None) -> dict:
+    try:
+        resp = requests.get(f"{API_URL}{path}", params=params or {}, timeout=30)
+        resp.raise_for_status()
+        return resp.json()
+    except requests.RequestException as exc:
+        return {"error": str(exc)}
+
+
+# --- session setup --------------------------------------------------------
+if "thread_id" not in st.session_state:
+    st.session_state.thread_id = f"thread-{uuid.uuid4().hex[:8]}"
+if "history" not in st.session_state:
+    st.session_state.history = []
+if "pending_interrupt" not in st.session_state:
+    st.session_state.pending_interrupt = None
+
+
+def reset_conversation():
+    st.session_state.thread_id = f"thread-{uuid.uuid4().hex[:8]}"
+    st.session_state.history = []
+    st.session_state.pending_interrupt = None
+
+
 def handle_response(data: dict):
-    """Update session state from an API response."""
     status = data.get("status")
     if status == "approval_required":
         st.session_state.pending_interrupt = data["interrupt"]
@@ -66,46 +56,139 @@ def handle_response(data: dict):
         st.session_state.history.append(("assistant", f"⚠️ Backend error: {data['error']}"))
 
 
-# --- render prior turns ---------------------------------------------------
-for role, text in st.session_state.history:
-    with st.chat_message(role):
-        st.markdown(text)
-
-# --- pending approval (HITL) ----------------------------------------------
-if st.session_state.pending_interrupt:
-    intr = st.session_state.pending_interrupt
-    with st.chat_message("assistant"):
-        st.warning(f"🔐 **Approval needed:** {intr.get('prompt', 'Approve this action?')}")
-        col1, col2 = st.columns(2)
-        approve = col1.button("✅ Approve", use_container_width=True)
-        reject = col2.button("❌ Reject", use_container_width=True)
-
-    if approve or reject:
-        payload = {
-            "thread_id": st.session_state.thread_id,
-            "customer_id": customer_id,
-            "decision": "approve" if approve else "reject",
-        }
-        if "amount" in intr:
-            payload["amount"] = intr["amount"]
-        with st.spinner("Processing…"):
-            data = api_post("/resume", payload)
-        st.session_state.pending_interrupt = None
-        handle_response(data)
+# --- role selector --------------------------------------------------------
+with st.sidebar:
+    st.subheader("Role")
+    page = st.radio("View as", ["Customer", "Admin"], index=0,
+                    on_change=reset_conversation)
+    st.text_input("Thread ID", value=st.session_state.thread_id, disabled=True)
+    st.text_input("API URL", value=API_URL, disabled=True)
+    if st.button("🆕 New conversation"):
+        reset_conversation()
         st.rerun()
 
-# --- chat input -----------------------------------------------------------
-prompt = st.chat_input("Ask a support question…", disabled=bool(st.session_state.pending_interrupt))
-if prompt:
-    st.session_state.history.append(("user", prompt))
-    with st.chat_message("user"):
-        st.markdown(prompt)
-    with st.chat_message("assistant"):
-        with st.spinner("Thinking…"):
-            data = api_post("/chat", {
+
+# ==========================================================================
+# CUSTOMER PAGE — chat scoped to your own account only
+# ==========================================================================
+def render_chat(role: str, customer_id: str, target_customer_id: str | None = None):
+    """Shared chat surface for customer and admin."""
+    for r, text in st.session_state.history:
+        with st.chat_message(r):
+            st.markdown(text)
+
+    # Pending inline approval (ADMIN ONLY — customers never see this).
+    if st.session_state.pending_interrupt:
+        intr = st.session_state.pending_interrupt
+        with st.chat_message("assistant"):
+            st.warning(f"🔐 **Approval needed:** {intr.get('prompt', 'Approve this action?')}")
+            c1, c2 = st.columns(2)
+            approve = c1.button("✅ Approve", use_container_width=True)
+            reject = c2.button("❌ Reject", use_container_width=True)
+        if approve or reject:
+            payload = {
                 "thread_id": st.session_state.thread_id,
                 "customer_id": customer_id,
-                "message": prompt,
-            })
-        handle_response(data)
-    st.rerun()
+                "role": role,
+                "target_customer_id": target_customer_id,
+                "decision": "approve" if approve else "reject",
+            }
+            if "amount" in intr:
+                payload["amount"] = intr["amount"]
+            with st.spinner("Processing…"):
+                data = api_post("/resume", payload)
+            st.session_state.pending_interrupt = None
+            handle_response(data)
+            st.rerun()
+
+    prompt = st.chat_input("Ask a support question…",
+                           disabled=bool(st.session_state.pending_interrupt))
+    if prompt:
+        st.session_state.history.append(("user", prompt))
+        with st.chat_message("user"):
+            st.markdown(prompt)
+        with st.chat_message("assistant"):
+            with st.spinner("Thinking…"):
+                data = api_post("/chat", {
+                    "thread_id": st.session_state.thread_id,
+                    "customer_id": customer_id,
+                    "role": role,
+                    "target_customer_id": target_customer_id,
+                    "message": prompt,
+                })
+            handle_response(data)
+        st.rerun()
+
+
+if page == "Customer":
+    st.title("🛟 SupportCopilot")
+    st.caption("Customer view · you can only see your own account")
+    with st.sidebar:
+        st.markdown("---")
+        customer_id = st.text_input("Your customer ID", value="cust-0003")
+        st.markdown(
+            "**Try:**\n"
+            "- _What plan am I on?_\n"
+            "- _Show my invoices_\n"
+            "- _How do I reset my password?_\n"
+            "- _I was double charged, I want a refund_ (goes to admin)\n"
+        )
+    render_chat(role="customer", customer_id=customer_id)
+
+
+# ==========================================================================
+# ADMIN PAGE — look up any customer + approve queued requests
+# ==========================================================================
+else:
+    st.title("🛠️ SupportCopilot — Admin")
+    st.caption("Admin view · query any customer · approve customer requests")
+
+    with st.sidebar:
+        st.markdown("---")
+        admin_id = st.text_input("Admin ID", value="admin")
+        st.markdown("**Target customer** (optional)")
+        search = st.text_input("Search by name")
+        target = st.session_state.get("admin_target", "")
+        if search:
+            res = api_get("/admin/customers", {"name": search})
+            for c in res.get("customers", [])[:10]:
+                if st.button(f"{c['id']} · {c['name']} ({c['plan']})", key=c["id"]):
+                    st.session_state.admin_target = c["id"]
+                    st.rerun()
+        target = st.text_input("Selected target customer ID",
+                               value=st.session_state.get("admin_target", ""))
+        st.session_state.admin_target = target
+
+    tab_chat, tab_approvals = st.tabs(["💬 Chat", "🔐 Pending approvals"])
+
+    with tab_chat:
+        st.info(
+            "Ask about any customer by name (e.g. *what plan is Daniel Davis on?*) "
+            "or set a target customer in the sidebar and ask about *this customer*."
+        )
+        render_chat(role="admin", customer_id=admin_id,
+                    target_customer_id=target or None)
+
+    with tab_approvals:
+        if st.button("🔄 Refresh"):
+            st.rerun()
+        data = api_get("/admin/approvals")
+        approvals = data.get("approvals", [])
+        if not approvals:
+            st.success("No pending approvals.")
+        for a in approvals:
+            with st.container(border=True):
+                st.markdown(
+                    f"**#{a['id']} · {a['action']}** — customer `{a['customer_id']}` "
+                    f"(requested by `{a['requested_by']}`)"
+                )
+                st.json(a.get("args", {}))
+                c1, c2 = st.columns(2)
+                if c1.button("✅ Approve", key=f"ap{a['id']}", use_container_width=True):
+                    r = api_post(f"/admin/approvals/{a['id']}", {"decision": "approve"})
+                    st.success(r.get("result", r))
+                    st.rerun()
+                if c2.button("❌ Reject", key=f"rj{a['id']}", use_container_width=True):
+                    r = api_post(f"/admin/approvals/{a['id']}", {"decision": "reject"})
+                    st.warning(r.get("result", r))
+                    st.rerun()

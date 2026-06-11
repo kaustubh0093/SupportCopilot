@@ -7,11 +7,63 @@ from langgraph.config import get_config
 from app import data_layer
 
 
-def _customer_id() -> str:
+def _cfg() -> dict:
     try:
-        return get_config()["configurable"].get("customer_id", "demo")
+        return get_config()["configurable"]
     except Exception:  # noqa: BLE001 - outside a graph run (e.g. unit test)
-        return "demo"
+        return {}
+
+
+def _role() -> str:
+    return _cfg().get("role", "customer")
+
+
+def _customer_id() -> str:
+    """The customer the tools act on.
+
+    - customer role: always their own logged-in id (cannot target others).
+    - admin role: the target_customer_id they're inspecting, else their own.
+    """
+    cfg = _cfg()
+    own = cfg.get("customer_id", "demo")
+    if _role() == "admin":
+        return cfg.get("target_customer_id") or own
+    return own
+
+
+def _is_admin() -> bool:
+    return _role() == "admin"
+
+
+import re as _re
+
+_CUST_ID_RE = _re.compile(r"\bcust-\d{3,}\b", _re.IGNORECASE)
+SCOPE_REFUSAL = "I can only access your own account, not other customers' accounts."
+
+
+def customer_scope_violation(message: str) -> bool:
+    """True if a CUSTOMER-role message is asking about a different customer.
+
+    Deterministic guard so identity isolation doesn't depend on the LLM obeying
+    the prompt. Admins are never blocked.
+    """
+    if _is_admin():
+        return False
+    own_id = _cfg().get("customer_id", "demo")
+    # 1) Any cust-id mentioned that isn't theirs.
+    for m in _CUST_ID_RE.findall(message):
+        if m.lower() != own_id.lower():
+            return True
+    # 2) A different customer's full name that resolves in the DB.
+    own_name = (data_layer.get_customer(own_id).get("name") or "").lower()
+    # Look for two capitalised words (a plausible person name) not equal to own name.
+    for first, last in _re.findall(r"\b([A-Z][a-z]+)\s+([A-Z][a-z]+)\b", message):
+        cand = f"{first} {last}"
+        if cand.lower() == own_name:
+            continue
+        if data_layer.find_customers_by_name(cand, limit=1):
+            return True
+    return False
 
 
 # --- BILLING -------------------------------------------------------------
@@ -46,15 +98,22 @@ def issue_refund(amount: float, reason: str) -> str:
 # --- ACCOUNT -------------------------------------------------------------
 @tool
 def get_account_plan() -> str:
-    """Return the customer's current subscription plan, monthly cost, seats, and payment method."""
-    cust = data_layer.get_customer(_customer_id())
+    """Return the logged-in customer's subscription plan, monthly cost, seats, and payment method.
+
+    Always returns data for the CURRENT customer only — it cannot fetch anyone else.
+    """
+    cid = _customer_id()
+    cust = data_layer.get_customer(cid)
     pm = cust.get("payment_method") or "none on file"
+    owner = "the customer you selected" if _is_admin() else "YOUR account"
     return (
-        f"Plan: {cust['plan']}, ${cust['monthly_charge']:.2f}/month. "
+        f"(This data belongs to {owner}: {cid} — {cust.get('name','Unknown')}. "
+        f"Do not attribute it to anyone else.) "
+        f"Plan: {cust['plan']}, ${float(cust['monthly_charge']):.2f}/month. "
         f"Seats: {cust.get('seats', 1)}. "
         f"Status: {cust.get('status', 'active')}. "
         f"Payment method: {pm}. "
-        f"Member since: {cust.get('joined', 'unknown')}."
+        f"Member since: {cust.get('joined_date', 'unknown')}."
     )
 
 
@@ -97,7 +156,68 @@ def reactivate_account() -> str:
     return data_layer.reactivate_account(_customer_id())
 
 
+# --- ADMIN-ONLY lookups (query any customer) ------------------------------
+@tool
+def find_customer(name: str) -> str:
+    """ADMIN ONLY. Find customers by (partial) name. Returns their id, plan, and status.
+
+    Use this to resolve a person's name to a customer id before looking up their
+    account or invoices.
+
+    Args:
+        name: full or partial customer name, e.g. 'Daniel Davis'.
+    """
+    if not _is_admin():
+        return "PERMISSION DENIED: only an admin can look up other customers."
+    matches = data_layer.find_customers_by_name(name)
+    if not matches:
+        return f"No customer found matching '{name}'."
+    return "\n".join(
+        f"- {m['id']}: {m['name']} ({m['email']}) — {m['plan']} plan, {m['status']}, "
+        f"${float(m['monthly_charge']):.2f}/mo, {m['seats']} seats"
+        for m in matches
+    )
+
+
+@tool
+def get_customer_account(customer_id: str) -> str:
+    """ADMIN ONLY. Get a specific customer's plan, cost, seats, status, and payment method by id.
+
+    Args:
+        customer_id: the customer id, e.g. 'cust-0008'.
+    """
+    if not _is_admin():
+        return "PERMISSION DENIED: only an admin can view other customers' accounts."
+    c = data_layer.get_customer(customer_id)
+    pm = c.get("payment_method") or "none on file"
+    return (
+        f"{customer_id} — {c.get('name','?')}: Plan {c['plan']}, "
+        f"${float(c['monthly_charge']):.2f}/month, {c.get('seats',1)} seats, "
+        f"status {c.get('status','active')}, payment: {pm}."
+    )
+
+
+@tool
+def lookup_customer_invoices(customer_id: str, limit: int = 10) -> str:
+    """ADMIN ONLY. List a specific customer's recent invoices by id.
+
+    Args:
+        customer_id: the customer id, e.g. 'cust-0008'.
+        limit: how many invoices to return (most recent first). Default 10.
+    """
+    if not _is_admin():
+        return "PERMISSION DENIED: only an admin can view other customers' invoices."
+    invoices = data_layer.get_invoices(customer_id, limit=limit)
+    if not invoices:
+        return f"No invoices found for {customer_id}."
+    return "\n".join(
+        f"- {i['id']} ({i.get('date','?')}): ${float(i['amount']):.2f} — {i['status']} | {i.get('description','')}"
+        for i in invoices
+    )
+
+
 # --- registries ----------------------------------------------------------
+ADMIN_TOOLS = [find_customer, get_customer_account, lookup_customer_invoices]
 BILLING_TOOLS = [lookup_invoices, issue_refund]
 ACCOUNT_TOOLS = [get_account_plan, list_available_plans, change_plan, cancel_account, reactivate_account]
 

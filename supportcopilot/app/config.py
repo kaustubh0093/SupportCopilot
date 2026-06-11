@@ -30,6 +30,10 @@ class Settings:
     # "sqlite" (durable, default) | "memory" (ephemeral, for tests)
     persistence_backend: str = os.environ.get("PERSISTENCE_BACKEND", "sqlite")
 
+    # --- Business database (Postgres) ---
+    # Connection string for the business data (customers/invoices/plans).
+    database_url: str = os.environ.get("DATABASE_URL", "")
+
     # --- KB vector index (FAISS on disk) ---
     faiss_index_path: str = os.environ.get(
         "FAISS_INDEX_PATH", str(_ROOT / "data" / "faiss_index")
@@ -48,6 +52,16 @@ class Settings:
     summary_trigger_messages: int = int(os.environ.get("SUMMARY_TRIGGER_MESSAGES", "12"))
     summary_keep_recent: int = int(os.environ.get("SUMMARY_KEEP_RECENT", "4"))
     recursion_limit: int = int(os.environ.get("RECURSION_LIMIT", "25"))
+
+    @property
+    def pg_dsn(self) -> str:
+        """DATABASE_URL with any SQLAlchemy '+driver' suffix stripped for libpq."""
+        dsn = self.database_url
+        scheme, sep, rest = dsn.partition("://")
+        if sep and "+" in scheme:
+            scheme = scheme.split("+", 1)[0]
+            dsn = f"{scheme}://{rest}"
+        return dsn
 
     @property
     def web_search_enabled(self) -> bool:

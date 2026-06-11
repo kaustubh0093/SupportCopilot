@@ -1,21 +1,46 @@
 services:
+  db:
+    image: postgres:16-alpine
+    container_name: supportcopilot-db
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-supportcopilot}
+    ports:
+      - "5432:5432"
+    volumes:
+      - copilot-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-supportcopilot}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    restart: unless-stopped
+
   api:
     build:
       context: .
       dockerfile: Dockerfile
     image: supportcopilot:latest
     container_name: supportcopilot-api
-    command: ["uvicorn", "app.api:app", "--host", "0.0.0.0", "--port", "8000"]
+    # Wait for Postgres, seed the business DB (idempotent), then start the API.
+    command: ["sh", "-c", "python scripts/init_db.py && uvicorn app.api:app --host 0.0.0.0 --port 8000"]
     env_file:
       - .env
     environment:
       DATA_DIR: /app/data
       FAISS_INDEX_PATH: /app/data/faiss_index
       PERSISTENCE_BACKEND: sqlite
+      # Business data in the compose Postgres service. Overrides any value from .env.
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/${POSTGRES_DB:-supportcopilot}
     ports:
       - "8000:8000"
     volumes:
       - copilot-data:/app/data
+    depends_on:
+      db:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
       interval: 30s
@@ -48,3 +73,4 @@ services:
 
 volumes:
   copilot-data:
+  copilot-pgdata:

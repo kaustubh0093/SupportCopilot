@@ -30,11 +30,11 @@ RUN useradd --create-home --uid 10001 appuser \
     && chown -R appuser:appuser /app
 USER appuser
 
-# Seed the business DB schema + demo data, then build the FAISS KB index.
-# Both run at build time so the image boots ready; data/ lives on a volume,
-# and init_db/ingest are idempotent (INSERT OR IGNORE / index rebuild).
-RUN python -m scripts.init_db \
-    && (python -m scripts.ingest_kb || echo ">> KB index will be built on first start")
+# Build the FAISS KB index at build time so the image boots ready.
+# The business DB now lives in PostgreSQL (no server at build time), so the
+# schema + seed run at container startup instead — see docker-compose `command`,
+# which calls `python scripts/init_db.py` once Postgres is healthy.
+RUN python -m scripts.ingest_kb || echo ">> KB index will be built on first start"
 
 EXPOSE 8000 8501
 

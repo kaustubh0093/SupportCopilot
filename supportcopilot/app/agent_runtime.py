@@ -17,7 +17,16 @@ from app.tools import RISKY_TOOLS
 
 
 def _customer_id() -> str:
-    return get_config()["configurable"].get("customer_id", "demo")
+    """Target customer for actions: admins may act on target_customer_id."""
+    cfg = get_config()["configurable"]
+    own = cfg.get("customer_id", "demo")
+    if cfg.get("role") == "admin":
+        return cfg.get("target_customer_id") or own
+    return own
+
+
+def _is_admin() -> bool:
+    return get_config()["configurable"].get("role") == "admin"
 
 
 def _run_tool(tool: BaseTool, args: dict) -> str:
@@ -99,9 +108,24 @@ def run_tool_agent(
                 log.error("── AGENT ── unknown tool %r requested by %s", tname, name)
                 obs = f"ERROR: unknown tool '{tname}'."
             elif tname in RISKY_TOOLS:
-                log.info("── AGENT ── risky tool=%s → passing to HITL gate", tname)
-                obs, ran = _gated_execute(tool, tname, targs, customer_id)
-                did_risky = did_risky or ran
+                if _is_admin():
+                    # Admin approves inline via the interrupt gate.
+                    log.info("── AGENT ── risky tool=%s (admin) → inline HITL gate", tname)
+                    obs, ran = _gated_execute(tool, tname, targs, customer_id)
+                    did_risky = did_risky or ran
+                else:
+                    # Customer can't self-approve — queue it for an admin.
+                    from app import data_layer
+                    requester = get_config()["configurable"].get("customer_id", "demo")
+                    aid = data_layer.enqueue_approval(customer_id, tname, targs, requester)
+                    log.info("── AGENT ── risky tool=%s (customer) → queued approval id=%d",
+                             tname, aid)
+                    obs = (
+                        f"This action requires admin approval and has been submitted "
+                        f"for review (request #{aid}). Tell the customer their request "
+                        f"(#{aid}) was submitted and an admin will review it shortly. "
+                        f"Do NOT claim the action is done."
+                    )
             else:
                 obs = _run_tool(tool, targs)
 

@@ -16,6 +16,10 @@ rank-bm25>=0.2.2
 langgraph-checkpoint-sqlite>=2.0.0
 aiosqlite>=0.19.0
 
+# --- Postgres (business data backend + connectivity check) ---
+psycopg[binary]>=3.2.0
+psycopg_pool>=3.2.0
+
 # --- Web search fallback (optional) ---
 langchain-tavily>=0.2.0
 

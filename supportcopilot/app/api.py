@@ -52,6 +52,8 @@ class ChatRequest(BaseModel):
     thread_id: str
     customer_id: str = "demo"
     message: str
+    role: str = "customer"                       # "customer" | "admin"
+    target_customer_id: Optional[str] = None     # admin: which customer to inspect
 
 
 class ResumeRequest(BaseModel):
@@ -60,6 +62,12 @@ class ResumeRequest(BaseModel):
     decision: str            # "approve" | "reject"
     amount: Optional[float] = None
     args: Optional[dict] = None   # override tool args (e.g. edited refund amount)
+    role: str = "customer"
+    target_customer_id: Optional[str] = None
+
+
+class ApprovalRequest(BaseModel):
+    decision: str            # "approve" | "reject"
 
 
 class PolicyRequest(BaseModel):
@@ -73,9 +81,15 @@ class PolicyApproveRequest(BaseModel):
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-def _config(thread_id: str, customer_id: str) -> dict:
+def _config(thread_id: str, customer_id: str, role: str = "customer",
+            target_customer_id: Optional[str] = None) -> dict:
     return {
-        "configurable": {"thread_id": thread_id, "customer_id": customer_id},
+        "configurable": {
+            "thread_id": thread_id,
+            "customer_id": customer_id,
+            "role": role,
+            "target_customer_id": target_customer_id,
+        },
         "recursion_limit": settings.recursion_limit,
     }
 
@@ -145,7 +159,7 @@ def chat(req: ChatRequest) -> dict:
     log.info("CHAT thread=%s customer=%s", req.thread_id, req.customer_id)
     result = _get_graph().invoke(
         {"messages": [HumanMessage(req.message)]},
-        _config(req.thread_id, req.customer_id),
+        _config(req.thread_id, req.customer_id, req.role, req.target_customer_id),
     )
     elapsed = int((time.monotonic() - t0) * 1000)
     log.info("CHAT done thread=%s elapsed=%dms status=%s",
@@ -164,10 +178,47 @@ def resume(req: ResumeRequest) -> dict:
         decision["args"] = req.args
     result = _get_graph().invoke(
         Command(resume=decision),
-        _config(req.thread_id, req.customer_id),
+        _config(req.thread_id, req.customer_id, req.role, req.target_customer_id),
     )
     elapsed = int((time.monotonic() - t0) * 1000)
     return _shape(result, elapsed)
+
+
+# ---------------------------------------------------------------------------
+# Admin: approval queue (customers' risky actions await admin decision)
+# ---------------------------------------------------------------------------
+@api.get("/admin/approvals")
+def list_approvals() -> dict:
+    from app import data_layer
+    items = data_layer.list_pending_approvals()
+    # JSON-serialize datetimes/Decimals defensively.
+    for it in items:
+        it["created_at"] = str(it.get("created_at", ""))
+    return {"approvals": items}
+
+
+@api.post("/admin/approvals/{approval_id}")
+def resolve_approval(approval_id: int, req: ApprovalRequest) -> dict:
+    from app import data_layer
+    if req.decision not in ("approve", "reject"):
+        raise HTTPException(status_code=400, detail="decision must be approve|reject")
+    result = data_layer.resolve_approval(approval_id, req.decision)
+    if result.get("status") == "error":
+        raise HTTPException(status_code=404, detail=result["message"])
+    log.info("APPROVAL %s -> %s", approval_id, req.decision)
+    return result
+
+
+@api.get("/admin/customers")
+def search_customers(name: str = "") -> dict:
+    """Lookup customers by partial name (admin UI helper)."""
+    from app import data_layer
+    if not name:
+        return {"customers": []}
+    matches = data_layer.find_customers_by_name(name, limit=20)
+    for m in matches:
+        m["monthly_charge"] = float(m["monthly_charge"])
+    return {"customers": matches}
 
 
 # ---------------------------------------------------------------------------
