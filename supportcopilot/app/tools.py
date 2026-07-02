@@ -83,15 +83,50 @@ def lookup_invoices(limit: int = 10) -> str:
     )
 
 
+# Refund policy: a refund is only allowed when the requested amount matches a
+# real, non-refunded invoice on the account AND that invoice is over this
+# threshold. Checked here (not just in the prompt) so eligibility is enforced
+# deterministically and BEFORE the human-approval gate is ever reached.
+REFUND_MIN_INVOICE = 50.0
+
+
 @tool
 def issue_refund(amount: float, reason: str) -> str:
     """Issue a refund to the customer. RISKY: requires human approval.
+
+    Only invoices over $50 are refundable, and the amount must match one of the
+    customer's actual invoices. If no such invoice exists, the customer is told
+    they are not eligible and no approval is requested.
 
     Args:
         amount: refund amount in dollars.
         reason: short justification for the refund (for the audit trail).
     """
-    result = data_layer.issue_refund(_customer_id(), amount)
+    cid = _customer_id()
+    invoices = data_layer.get_invoices(cid, limit=50)
+
+    # An invoice is refundable if it isn't already refunded, matches the
+    # requested amount (to the cent), and is over the threshold.
+    def _matches(inv: dict) -> bool:
+        try:
+            amt = float(inv["amount"])
+        except (KeyError, TypeError, ValueError):
+            return False
+        return (
+            str(inv.get("status", "")).lower() != "refunded"
+            and abs(amt - float(amount)) < 0.01
+            and amt > REFUND_MIN_INVOICE
+        )
+
+    if not any(_matches(inv) for inv in invoices):
+        return (
+            f"NOT ELIGIBLE: This account has no refundable invoice of ${float(amount):.2f}. "
+            f"Refunds are only available for invoices over ${REFUND_MIN_INVOICE:.0f}, "
+            "and the amount must match an existing charge. Tell the customer they are "
+            "not eligible for this refund and do NOT attempt the refund."
+        )
+
+    result = data_layer.issue_refund(cid, amount)
     return f"{result} (reason: {reason})"
 
 
@@ -239,6 +274,7 @@ def lookup_customer_invoices(customer_id: str, limit: int = 10) -> str:
         f"- {i['id']} ({i.get('date','?')}): ${float(i['amount']):.2f} — {i['status']} | {i.get('description','')}"
         for i in invoices
     )
+
 
 
 # --- registries ----------------------------------------------------------

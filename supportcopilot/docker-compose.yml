@@ -49,27 +49,10 @@ services:
       start_period: 60s
     restart: unless-stopped
 
-  ui:
-    # Reuse the same image; just run Streamlit instead of uvicorn.
-    image: supportcopilot:latest
-    container_name: supportcopilot-ui
-    command:
-      - streamlit
-      - run
-      - app/ui_streamlit.py
-      - --server.port=8501
-      - --server.address=0.0.0.0
-    env_file:
-      - .env
-    environment:
-      # UI talks to the API service over the compose network.
-      API_URL: http://api:8000
-    ports:
-      - "8501:8501"
-    depends_on:
-      api:
-        condition: service_healthy
-    restart: unless-stopped
+  # The UI is now a separate React + Vite app under ./frontend and is not part
+  # of this compose stack. Run it locally with `cd frontend && npm run dev`
+  # (proxies /api -> the api service), or build it (`npm run build`) and serve
+  # the static ./frontend/dist behind any web server / CDN in production.
 
 volumes:
   copilot-data:

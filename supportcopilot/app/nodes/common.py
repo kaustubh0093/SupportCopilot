@@ -18,13 +18,28 @@ def _customer_id() -> str:
 
 
 def recall_memory_node(state: CopilotState) -> dict:
-    """Runs first each turn: nothing to write to state, but it warms semantic recall.
+    """Runs first each turn: warms semantic recall AND surfaces approval outcomes.
 
-    We don't mutate state here — recall happens at prompt-build time in workers
-    via build_memory_block — but this node is a clean hook if you want to stash
-    recalled memory into state for inspection/streaming.
+    Recall itself happens at prompt-build time in workers via build_memory_block.
+    Here we also check whether any of this customer's queued actions were resolved
+    by an admin since their last turn, and prepend a one-time notification so they
+    learn 'your request was approved' without having to ask.
     """
-    return {}
+    cfg = get_config()["configurable"]
+    # Only the customer who owns the request should be notified — not an admin
+    # session, and only about the logged-in customer's own queued actions.
+    if cfg.get("role") == "admin":
+        return {}
+    customer_id = cfg.get("customer_id", "demo")
+    try:
+        from app import data_layer
+        resolved = data_layer.consume_resolved_approvals(customer_id)
+    except Exception:  # noqa: BLE001 - never block the turn on notification lookup
+        return {}
+    if not resolved:
+        return {}
+    text = "\n".join(r["message"] for r in resolved)
+    return {"messages": [AIMessage(text, name="approval_notice")]}
 
 
 def general_node(state: CopilotState) -> dict:

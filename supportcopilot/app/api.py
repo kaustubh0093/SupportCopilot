@@ -197,6 +197,20 @@ def resume(req: ResumeRequest) -> dict:
 # ---------------------------------------------------------------------------
 # Admin: approval queue (customers' risky actions await admin decision)
 # ---------------------------------------------------------------------------
+@api.get("/notifications")
+def notifications(customer_id: str, consume: bool = False) -> dict:
+    """Resolved-approval notices for a customer (UI polls this for a banner).
+
+    By default this is a non-destructive peek so the banner can show repeatedly
+    until the customer's next chat turn consumes it. Pass consume=true to mark
+    them seen (e.g. after the banner has been displayed and dismissed).
+    """
+    from app import data_layer
+    fn = data_layer.consume_resolved_approvals if consume else data_layer.peek_resolved_approvals
+    items = fn(customer_id)
+    return {"notifications": items}
+
+
 @api.get("/admin/approvals")
 def list_approvals() -> dict:
     from app import data_layer

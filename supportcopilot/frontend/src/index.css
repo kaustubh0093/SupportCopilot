@@ -1,0 +1,96 @@
+@import "tailwindcss";
+
+/* ---------------------------------------------------------------------------
+   Design tokens ported from the Stitch mockups (Material 3 light theme).
+   Tailwind v4 reads @theme and exposes each token as bg / text / border
+   utility classes (e.g. bg-primary, text-on-surface, border-outline-variant).
+--------------------------------------------------------------------------- */
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+
+  --color-outline: #767586;
+  --color-outline-variant: #c7c4d7;
+  --color-error: #ba1a1a;
+  --color-secondary: #4e45d5;
+  --color-primary: #4648d4;
+  --color-primary-container: #6063ee;
+  --color-primary-fixed: #e1e0ff;
+  --color-on-primary-fixed: #07006c;
+  --color-secondary-container: #6860ef;
+  --color-secondary-fixed: #e3dfff;
+  --color-on-secondary-fixed: #100069;
+  --color-on-secondary-container: #fffbff;
+  --color-surface: #f9f9ff;
+  --color-background: #f9f9ff;
+  --color-surface-dim: #d3daea;
+  --color-surface-variant: #dce2f3;
+  --color-surface-container: #e7eefe;
+  --color-surface-container-high: #e2e8f8;
+  --color-surface-container-highest: #dce2f3;
+  --color-surface-container-low: #f0f3ff;
+  --color-surface-container-lowest: #ffffff;
+  --color-on-surface: #151c27;
+  --color-on-surface-variant: #464554;
+  --color-on-primary: #ffffff;
+  --color-on-primary-container: #fffbff;
+  --color-on-background: #151c27;
+  --color-success: #22c55e;
+
+  --radius-xl: 12px;
+  --radius-2xl: 16px;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  background-color: var(--color-background);
+  color: var(--color-on-surface);
+}
+
+/* Material Symbols icon font */
+.material-symbols-outlined {
+  font-family: "Material Symbols Outlined";
+  font-variation-settings: "FILL" 0, "wght" 400, "GRAD" 0, "opsz" 24;
+  display: inline-block;
+  line-height: 1;
+  white-space: nowrap;
+  direction: ltr;
+}
+
+/* Frosted composer bar */
+.glass-panel {
+  background: rgba(255, 255, 255, 0.7);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+/* Slim scrollbar */
+.custom-scrollbar::-webkit-scrollbar { width: 4px; }
+.custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: #c7c4d7;
+  border-radius: 10px;
+}
+
+/* Typing dots */
+.typing-dot { animation: typing 1.4s infinite ease-in-out both; }
+.typing-dot:nth-child(1) { animation-delay: -0.32s; }
+.typing-dot:nth-child(2) { animation-delay: -0.16s; }
+@keyframes typing {
+  0%, 80%, 100% { transform: scale(0); opacity: 0.3; }
+  40% { transform: scale(1); opacity: 1; }
+}
+
+/* Toast entrance (slide from right) */
+.toast-entrance { animation: slideIn 0.5s cubic-bezier(0.16, 1, 0.3, 1); }
+@keyframes slideIn {
+  from { transform: translateX(110%); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}

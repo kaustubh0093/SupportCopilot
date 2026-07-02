@@ -74,9 +74,12 @@ def ensure_approvals_table() -> None:
         "  status       TEXT NOT NULL DEFAULT 'pending'," # pending | approved | rejected
         "  result       TEXT,"
         "  created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),"
-        "  resolved_at  TIMESTAMPTZ"
+        "  resolved_at  TIMESTAMPTZ,"
+        "  notified     BOOLEAN NOT NULL DEFAULT FALSE"  # has the customer been told the outcome?
         ")"
     )
+    # Idempotent migration for tables created before `notified` existed.
+    _run("ALTER TABLE pending_approvals ADD COLUMN IF NOT EXISTS notified BOOLEAN NOT NULL DEFAULT FALSE")
 
 
 # ---------------------------------------------------------------------------
@@ -280,3 +283,58 @@ def resolve_approval(approval_id: int, decision: str) -> dict:
         (approval_id,),
     )
     return {"status": "rejected", "result": "Rejected by admin"}
+
+
+def _humanize_action(action: str) -> str:
+    return {
+        "issue_refund": "refund",
+        "change_plan": "plan change",
+        "cancel_account": "account cancellation",
+        "reactivate_account": "account reactivation",
+    }.get(action, action.replace("_", " "))
+
+
+def _resolution_message(row: dict) -> str:
+    what = _humanize_action(row["action"])
+    if row["status"] == "approved":
+        base = f"✅ Good news — your {what} request (#{row['id']}) was approved by our team."
+        # Append the tool's own confirmation (e.g. "Account cust-0161 has been
+        # reactivated…") when it isn't an internal error string.
+        result = (row.get("result") or "").strip()
+        if result and not result.upper().startswith("ERROR"):
+            return f"{base} {result}"
+        return base
+    return (
+        f"❌ Your {what} request (#{row['id']}) was reviewed and could not be approved. "
+        "Let me know if you'd like help with an alternative."
+    )
+
+
+def peek_resolved_approvals(customer_id: str) -> list[dict]:
+    """Resolved approvals this customer hasn't been notified about — WITHOUT marking them seen.
+
+    Used by the polling endpoint / UI banner. Read-only so it can be called repeatedly.
+    """
+    ensure_approvals_table()
+    rows = _q(
+        "SELECT id, action, status, result FROM pending_approvals "
+        "WHERE customer_id = %s AND status IN ('approved','rejected') AND notified = FALSE "
+        "ORDER BY resolved_at",
+        (customer_id,),
+    )
+    return [{**dict(r), "message": _resolution_message(dict(r))} for r in rows]
+
+
+def consume_resolved_approvals(customer_id: str) -> list[dict]:
+    """Resolved-but-unnotified approvals for this customer, marking them notified.
+
+    Call once per customer turn so each resolution is surfaced exactly once.
+    """
+    ensure_approvals_table()
+    rows = _q(
+        "UPDATE pending_approvals SET notified = TRUE "
+        "WHERE customer_id = %s AND status IN ('approved','rejected') AND notified = FALSE "
+        "RETURNING id, action, status, result",
+        (customer_id,),
+    )
+    return [{**dict(r), "message": _resolution_message(dict(r))} for r in rows]

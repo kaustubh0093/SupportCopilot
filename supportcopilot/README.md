@@ -1,6 +1,6 @@
 # 🛟 SupportCopilot
 
-A customer-support copilot built with **LangGraph**, demonstrating the full curriculum: RAG, agentic RAG, multi-agent routing, human-in-the-loop, and short- + long-term memory. **FastAPI backend + Streamlit frontend**, with **PostgreSQL** as the business data store.
+A customer-support copilot built with **LangGraph**, demonstrating the full curriculum: RAG, agentic RAG, multi-agent routing, human-in-the-loop, and short- + long-term memory. **FastAPI backend + React (Vite + Tailwind) frontend**, with **PostgreSQL** as the business data store.
 
 > Capstone project for the LangGraph revision notebooks (see `../notebooks/` and `../ROADMAP.md`). Every concept lands somewhere in this codebase.
 
@@ -26,8 +26,8 @@ A customer-support copilot built with **LangGraph**, demonstrating the full curr
 
 ```
                        ┌──────────────┐      HTTP       ┌────────────────────┐
-   Browser  ──────────▶│  Streamlit   │ ───────────────▶│   FastAPI (app/api)│
-   (Customer / Admin)  │ (ui_streamlit)│ ◀───────────────│ /chat /resume       │
+   Browser  ──────────▶│ React + Vite │ ───────────────▶│   FastAPI (app/api)│
+   (Customer / Admin)  │  (./frontend) │ ◀───────────────│ /chat /resume       │
                        └──────────────┘                 │ /admin/approvals …  │
                                                          └─────────┬──────────┘
                               role + target_customer_id  │ invoke / resume
@@ -45,7 +45,7 @@ A customer-support copilot built with **LangGraph**, demonstrating the full curr
 | Layer | File(s) |
 |---|---|
 | FastAPI backend (chat, resume, admin approvals, customer lookup) | `app/api.py` |
-| Streamlit frontend — **Customer + Admin pages** | `app/ui_streamlit.py` |
+| React + Vite + Tailwind frontend — **/customer + /admin routes** | `frontend/` |
 | Config / env (incl. `DATABASE_URL`, `pg_dsn`) | `app/config.py` |
 | LLM (Groq, 2 tiers) | `app/llm.py` |
 | Embeddings (local HF) | `app/embeddings.py` |
@@ -103,15 +103,16 @@ python scripts/init_db.py             # create schema + seed data (idempotent)
 python scripts/check_db.py            # inspect counts / sample rows
 ```
 
-### Easiest: one command runs both backend + UI
+### Backend: one command
 
 ```bash
 python run.py
 ```
 
-This builds the KB index (first run), starts FastAPI on `:8000`, and Streamlit on `:8501`. Open <http://localhost:8501>.
+This builds the KB index (first run) and starts FastAPI on `:8000`. The React
+frontend runs separately (see below).
 
-### Or run the two pieces yourself (two terminals)
+### Run the pieces yourself (two terminals)
 
 ```bash
 # 1) build the KB index once
@@ -120,9 +121,15 @@ python -m scripts.ingest_kb
 # 2) backend
 uvicorn app.api:app --port 8000        # API docs at http://localhost:8000/docs
 
-# 3) frontend (new terminal, same venv)
-streamlit run app/ui_streamlit.py      # UI at http://localhost:8501
+# 3) frontend (new terminal)
+cd frontend
+npm install                            # first time only
+npm run dev                            # UI at http://localhost:5173
 ```
+
+The Vite dev server proxies `/api/*` to the backend on `:8000`, so no CORS
+config is needed. For production, `npm run build` emits static files to
+`frontend/dist/` to serve behind any web server.
 
 ---
 
@@ -206,7 +213,7 @@ Tests **skip automatically** when `GROQ_API_KEY` is missing or the FAISS KB inde
 
 ## Configuration
 
-All via `.env` (see `.env.example`): `GROQ_API_KEY`, **`DATABASE_URL`** (Postgres business data), models, embedding model/dims, retrieval `k`, RAG retries, summarization thresholds, optional `TAVILY_API_KEY` (web fallback), optional LangSmith tracing, `FAISS_INDEX_PATH`, and `PERSISTENCE_BACKEND` (LangGraph checkpointer: `sqlite` default | `memory`). The Streamlit UI reads `API_URL` (default `http://localhost:8000`).
+All via `.env` (see `.env.example`): `GROQ_API_KEY`, **`DATABASE_URL`** (Postgres business data), models, embedding model/dims, retrieval `k`, RAG retries, summarization thresholds, optional `TAVILY_API_KEY` (web fallback), optional LangSmith tracing, `FAISS_INDEX_PATH`, and `PERSISTENCE_BACKEND` (LangGraph checkpointer: `sqlite` default | `memory`). The React frontend reaches the API through the Vite proxy at `/api` (configured in `frontend/vite.config.js`).
 
 `DATABASE_URL` accepts a SQLAlchemy-style scheme (`postgresql+psycopg://…`); the data layer strips the `+psycopg` suffix automatically (`settings.pg_dsn`).
 

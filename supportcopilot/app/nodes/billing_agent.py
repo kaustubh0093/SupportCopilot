@@ -23,6 +23,10 @@ SYSTEM = (
     "the human approval gate handles all of that.\n"
     "- If the customer names a specific amount that matches an invoice, use that amount.\n"
     "- If the amount is ambiguous, use the most recent invoice amount.\n"
+    "- REFUND ELIGIBILITY: refunds are only available for invoices over $50, and the amount "
+    "must match a real invoice. The issue_refund tool enforces this. If it returns a result "
+    "beginning with 'NOT ELIGIBLE', tell the customer clearly that they are not eligible for "
+    "the refund (invoices must be over $50) and do NOT retry or claim the refund was made.\n"
     "- Never stall with clarifying questions when the customer's intent is obvious."
 )
 

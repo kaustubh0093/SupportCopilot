@@ -31,14 +31,10 @@ def main() -> None:
         ))
         time.sleep(2)  # give the API a moment to load the graph/embeddings
 
-        print(">> Starting Streamlit UI on http://localhost:8501 …")
-        procs.append(subprocess.Popen(
-            [sys.executable, "-m", "streamlit", "run", "app/ui_streamlit.py",
-             "--server.port", "8501"],
-            cwd=ROOT,
-        ))
+        print(">> Backend ready. Start the React frontend separately:")
+        print("     cd frontend && npm run dev   # http://localhost:5173")
 
-        # Wait until either process exits.
+        # Wait until the backend exits.
         while all(p.poll() is None for p in procs):
             time.sleep(1)
     except KeyboardInterrupt:
