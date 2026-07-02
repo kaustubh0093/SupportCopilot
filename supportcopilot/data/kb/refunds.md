@@ -1,4 +1,4 @@
-# Refund Policy
+ # Refund Policy
 
 We offer a **30-day money-back guarantee** on all Pro purchases. If you're not satisfied within 30 days of your payment, you can request a full refund — no questions asked.
 

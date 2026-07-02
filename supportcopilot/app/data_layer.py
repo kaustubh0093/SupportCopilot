@@ -93,6 +93,16 @@ def find_customers_by_name(name: str, limit: int = 10) -> list[dict]:
     return [dict(r) for r in rows]
 
 
+def list_customers_by_plan(plan: str, limit: int = 50) -> list[dict]:
+    """Case-insensitive exact match on plan name (admin reporting)."""
+    rows = _q(
+        "SELECT id, name, email, plan, status, monthly_charge, seats "
+        "FROM customers WHERE plan ILIKE %s ORDER BY name LIMIT %s",
+        (plan, limit),
+    )
+    return [dict(r) for r in rows]
+
+
 def get_customer(customer_id: str) -> dict:
     rows = _q("SELECT * FROM customers WHERE id = %s", (customer_id,))
     if not rows:

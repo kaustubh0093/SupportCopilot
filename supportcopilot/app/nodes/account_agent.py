@@ -55,6 +55,8 @@ ADMIN_NOTE = (
     "resolve their id, then get_customer_account(id) or lookup_customer_invoices(id). "
     "If the admin already selected a target customer, the standard tools "
     "(get_account_plan, lookup_invoices) already point at that customer.\n"
+    "- For roster/reporting questions about a whole plan (e.g. 'who is on the Free "
+    "plan?', 'list all Enterprise customers'), call list_customers_by_plan(plan).\n"
     "- Still NEVER state plan/price/invoice data from memory — only from tool results."
 )
 

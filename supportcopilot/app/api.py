@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 from app.config import settings
 from app.graph import get_app
+from app.token_tracker import UsageTracker
 
 # ---------------------------------------------------------------------------
 # Logging — JSON-structured in production, human-readable in dev.
@@ -116,7 +117,7 @@ def _tool_trace(result: dict) -> list[dict]:
     return pairs
 
 
-def _shape(result: dict, elapsed_ms: int) -> dict:
+def _shape(result: dict, elapsed_ms: int, usage: Optional[UsageTracker] = None) -> dict:
     if "__interrupt__" in result:
         return {
             "status": "approval_required",
@@ -130,6 +131,7 @@ def _shape(result: dict, elapsed_ms: int) -> dict:
             "citations": result.get("citations", []),
             "tool_trace": _tool_trace(result),
             "elapsed_ms": elapsed_ms,
+            "usage": usage.summary() if usage else None,
         },
     }
 
@@ -157,14 +159,18 @@ def health() -> dict:
 def chat(req: ChatRequest) -> dict:
     t0 = time.monotonic()
     log.info("CHAT thread=%s customer=%s", req.thread_id, req.customer_id)
+    usage = UsageTracker()
+    config = _config(req.thread_id, req.customer_id, req.role, req.target_customer_id)
+    config["callbacks"] = [usage]
     result = _get_graph().invoke(
         {"messages": [HumanMessage(req.message)]},
-        _config(req.thread_id, req.customer_id, req.role, req.target_customer_id),
+        config,
     )
     elapsed = int((time.monotonic() - t0) * 1000)
+    usage.log_summary(req.thread_id)
     log.info("CHAT done thread=%s elapsed=%dms status=%s",
              req.thread_id, elapsed, "interrupt" if "__interrupt__" in result else "answer")
-    return _shape(result, elapsed)
+    return _shape(result, elapsed, usage)
 
 
 @api.post("/resume")
@@ -176,12 +182,16 @@ def resume(req: ResumeRequest) -> dict:
         decision["amount"] = req.amount
     if req.args:
         decision["args"] = req.args
+    usage = UsageTracker()
+    config = _config(req.thread_id, req.customer_id, req.role, req.target_customer_id)
+    config["callbacks"] = [usage]
     result = _get_graph().invoke(
         Command(resume=decision),
-        _config(req.thread_id, req.customer_id, req.role, req.target_customer_id),
+        config,
     )
     elapsed = int((time.monotonic() - t0) * 1000)
-    return _shape(result, elapsed)
+    usage.log_summary(req.thread_id)
+    return _shape(result, elapsed, usage)
 
 
 # ---------------------------------------------------------------------------

@@ -70,10 +70,13 @@ def run_tool_agent(
         "Never claim an action (refund, plan change, cancellation) is done unless a "
         "tool result confirms it.\n"
         "Do NOT invent procedural or how-to instructions (e.g. UI steps, menu names, "
-        "button labels, field names). You do not have access to the product UI or the "
-        "knowledge base. If the customer asks HOW to do something and you cannot answer "
-        "from a tool result, say exactly: 'I don't have those step-by-step details here — "
-        "let me route you to the right place.' and do not guess."
+        "button labels, field names), NOR any policy facts, timeframes, or numbers — "
+        "such as how many days a refund takes, refund/cancellation windows, or eligibility "
+        "rules. Those live ONLY in the knowledge base, which you cannot access. You do not "
+        "have access to the product UI or the knowledge base. If the customer asks HOW to do "
+        "something, or about a policy/timeframe you cannot confirm from a tool result, say "
+        "exactly: 'I don't have those details here — let me route you to the right place.' "
+        "and do not guess or quote any numbers."
     )
 
     log.info("── AGENT START ── name=%s customer=%s query=%r tools=%s",

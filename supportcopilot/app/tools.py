@@ -180,6 +180,31 @@ def find_customer(name: str) -> str:
 
 
 @tool
+def list_customers_by_plan(plan: str, limit: int = 50) -> str:
+    """ADMIN ONLY. List all customers currently on a given subscription plan.
+
+    Use this for roster/reporting questions like 'who is on the Free plan?' or
+    'list all Enterprise customers'.
+
+    Args:
+        plan: exact plan name, e.g. 'Free', 'Pro', 'Enterprise'.
+        limit: max number of customers to return. Default 50.
+    """
+    if not _is_admin():
+        return "PERMISSION DENIED: only an admin can list customers by plan."
+    matches = data_layer.list_customers_by_plan(plan, limit=limit)
+    if not matches:
+        return f"No customers found on the '{plan}' plan."
+    header = f"{len(matches)} customer(s) on the '{plan}' plan:"
+    body = "\n".join(
+        f"- {m['id']}: {m['name']} ({m['email']}) — {m['status']}, "
+        f"${float(m['monthly_charge']):.2f}/mo, {m['seats']} seats"
+        for m in matches
+    )
+    return f"{header}\n{body}"
+
+
+@tool
 def get_customer_account(customer_id: str) -> str:
     """ADMIN ONLY. Get a specific customer's plan, cost, seats, status, and payment method by id.
 
@@ -217,7 +242,7 @@ def lookup_customer_invoices(customer_id: str, limit: int = 10) -> str:
 
 
 # --- registries ----------------------------------------------------------
-ADMIN_TOOLS = [find_customer, get_customer_account, lookup_customer_invoices]
+ADMIN_TOOLS = [find_customer, list_customers_by_plan, get_customer_account, lookup_customer_invoices]
 BILLING_TOOLS = [lookup_invoices, issue_refund]
 ACCOUNT_TOOLS = [get_account_plan, list_available_plans, change_plan, cancel_account, reactivate_account]
 

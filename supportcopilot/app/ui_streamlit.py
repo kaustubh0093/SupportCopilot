@@ -32,36 +32,51 @@ def api_get(path: str, params: dict | None = None) -> dict:
 
 
 # --- session setup --------------------------------------------------------
-if "thread_id" not in st.session_state:
-    st.session_state.thread_id = f"thread-{uuid.uuid4().hex[:8]}"
-if "history" not in st.session_state:
-    st.session_state.history = []
-if "pending_interrupt" not in st.session_state:
-    st.session_state.pending_interrupt = None
+# State is kept per-role so switching between Customer and Admin does not
+# wipe the other view's conversation. Each role gets its own thread_id,
+# history and pending interrupt.
+def _blank_role_state() -> dict:
+    return {
+        "thread_id": f"thread-{uuid.uuid4().hex[:8]}",
+        "history": [],
+        "pending_interrupt": None,
+    }
+
+
+if "roles" not in st.session_state:
+    st.session_state.roles = {
+        "Customer": _blank_role_state(),
+        "Admin": _blank_role_state(),
+    }
+
+
+def role_state() -> dict:
+    """Per-role state bucket for the currently selected view."""
+    return st.session_state.roles[st.session_state.get("active_role", "Customer")]
 
 
 def reset_conversation():
-    st.session_state.thread_id = f"thread-{uuid.uuid4().hex[:8]}"
-    st.session_state.history = []
-    st.session_state.pending_interrupt = None
+    st.session_state.roles[st.session_state.active_role] = _blank_role_state()
 
 
 def handle_response(data: dict):
+    rs = role_state()
     status = data.get("status")
     if status == "approval_required":
-        st.session_state.pending_interrupt = data["interrupt"]
+        rs["pending_interrupt"] = data["interrupt"]
     elif status == "answer":
-        st.session_state.history.append(("assistant", data["answer"]))
+        rs["history"].append(("assistant", data["answer"]))
     elif status == "error":
-        st.session_state.history.append(("assistant", f"⚠️ Backend error: {data['error']}"))
+        rs["history"].append(("assistant", f"⚠️ Backend error: {data['error']}"))
 
 
 # --- role selector --------------------------------------------------------
 with st.sidebar:
     st.subheader("Role")
-    page = st.radio("View as", ["Customer", "Admin"], index=0,
-                    on_change=reset_conversation)
-    st.text_input("Thread ID", value=st.session_state.thread_id, disabled=True)
+    # Switching roles no longer resets state — each role keeps its own
+    # conversation in st.session_state.roles.
+    page = st.radio("View as", ["Customer", "Admin"], index=0, key="active_role")
+    st.text_input("Thread ID", value=role_state()["thread_id"], disabled=True)
     st.text_input("API URL", value=API_URL, disabled=True)
     if st.button("🆕 New conversation"):
         reset_conversation()
@@ -73,13 +88,14 @@ with st.sidebar:
 # ==========================================================================
 def render_chat(role: str, customer_id: str, target_customer_id: str | None = None):
     """Shared chat surface for customer and admin."""
-    for r, text in st.session_state.history:
+    rs = role_state()
+    for r, text in rs["history"]:
         with st.chat_message(r):
             st.markdown(text)
 
     # Pending inline approval (ADMIN ONLY — customers never see this).
-    if st.session_state.pending_interrupt:
-        intr = st.session_state.pending_interrupt
+    if rs["pending_interrupt"]:
+        intr = rs["pending_interrupt"]
         with st.chat_message("assistant"):
             st.warning(f"🔐 **Approval needed:** {intr.get('prompt', 'Approve this action?')}")
             c1, c2 = st.columns(2)
@@ -87,7 +103,7 @@ def render_chat(role: str, customer_id: str, target_customer_id: str | None = No
             reject = c2.button("❌ Reject", use_container_width=True)
         if approve or reject:
             payload = {
-                "thread_id": st.session_state.thread_id,
+                "thread_id": rs["thread_id"],
                 "customer_id": customer_id,
                 "role": role,
                 "target_customer_id": target_customer_id,
@@ -97,20 +113,20 @@ def render_chat(role: str, customer_id: str, target_customer_id: str | None = No
                 payload["amount"] = intr["amount"]
             with st.spinner("Processing…"):
                 data = api_post("/resume", payload)
-            st.session_state.pending_interrupt = None
+            rs["pending_interrupt"] = None
             handle_response(data)
             st.rerun()
 
     prompt = st.chat_input("Ask a support question…",
-                           disabled=bool(st.session_state.pending_interrupt))
+                           disabled=bool(rs["pending_interrupt"]))
     if prompt:
-        st.session_state.history.append(("user", prompt))
+        rs["history"].append(("user", prompt))
         with st.chat_message("user"):
             st.markdown(prompt)
         with st.chat_message("assistant"):
             with st.spinner("Thinking…"):
                 data = api_post("/chat", {
-                    "thread_id": st.session_state.thread_id,
+                    "thread_id": rs["thread_id"],
                     "customer_id": customer_id,
                     "role": role,
                     "target_customer_id": target_customer_id,
