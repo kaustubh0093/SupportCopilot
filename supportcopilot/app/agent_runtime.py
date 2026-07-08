@@ -1,32 +1,18 @@
 from __future__ import annotations
 
-import json
 from typing import Sequence
 
 from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
 from langchain_core.tools import BaseTool
-from langgraph.config import get_config, get_store
-from langgraph.types import interrupt
+from langgraph.config import get_store
 
 from app.config import settings
+from app.context import customer_id as _customer_id, is_admin as _is_admin, requester_id
 from app.llm import get_llm
-from app.logger import agent_log as log, hitl_log as hlog
+from app.logger import agent_log as log
 from app.memory import build_memory_block, get_policy, save_episode
 from app.state import CopilotState
-from app.tools import RISKY_TOOLS
-
-
-def _customer_id() -> str:
-    """Target customer for actions: admins may act on target_customer_id."""
-    cfg = get_config()["configurable"]
-    own = cfg.get("customer_id", "demo")
-    if cfg.get("role") == "admin":
-        return cfg.get("target_customer_id") or own
-    return own
-
-
-def _is_admin() -> bool:
-    return get_config()["configurable"].get("role") == "admin"
+from app.tools import RISKY_TOOLS, SCOPE_REFUSAL, customer_scope_violation
 
 
 def _run_tool(tool: BaseTool, args: dict) -> str:
@@ -112,15 +98,17 @@ def run_tool_agent(
                 obs = f"ERROR: unknown tool '{tname}'."
             elif tname in RISKY_TOOLS:
                 if _is_admin():
-                    # Admin approves inline via the interrupt gate.
-                    log.info("── AGENT ── risky tool=%s (admin) → inline HITL gate", tname)
-                    obs, ran = _gated_execute(tool, tname, targs, customer_id)
-                    did_risky = did_risky or ran
+                    # Admins are read-only: cannot perform or approve customer mutations.
+                    log.info("── AGENT ── risky tool=%s (admin) → denied, read-only role", tname)
+                    obs = (
+                        "PERMISSION DENIED: admins have read-only access and cannot "
+                        f"perform '{tname}'. Do not attempt this action; tell the admin "
+                        "they can only view account information, not modify it."
+                    )
                 else:
                     # Customer can't self-approve — queue it for an admin.
                     from app import data_layer
-                    requester = get_config()["configurable"].get("customer_id", "demo")
-                    aid = data_layer.enqueue_approval(customer_id, tname, targs, requester)
+                    aid = data_layer.enqueue_approval(customer_id, tname, targs, requester_id())
                     log.info("── AGENT ── risky tool=%s (customer) → queued approval id=%d",
                              tname, aid)
                     obs = (
@@ -146,50 +134,35 @@ def run_tool_agent(
     return {"messages": new_messages, "answer": final.content}
 
 
-def _gated_execute(
-    tool: BaseTool, tname: str, targs: dict, customer_id: str
-) -> tuple[str, bool]:
-    """Pause for human approval, then run the risky tool (or report rejection).
-
-    Returns ``(observation_text, executed?)``.
-    """
-    hlog.info("── HITL GATE ── action=%s customer=%s args=%s → WAITING FOR APPROVAL",
-              tname, customer_id, json.dumps(targs))
-    approval = interrupt(
-        {
-            "type": "approval_required",
-            "action": tname,
-            "customer_id": customer_id,
-            "args": targs,
-            "prompt": RISKY_TOOLS[tname] + f" (args: {json.dumps(targs)})",
-        }
-    )
-    if isinstance(approval, dict):
-        decision = approval.get("decision", "reject")
-        if approval.get("args"):
-            targs = {**targs, **approval["args"]}
-        elif "amount" in approval and "amount" in targs:
-            targs["amount"] = approval["amount"]
-    else:
-        decision = str(approval)
-
-    hlog.info("── HITL RESUME ── action=%s decision=%s final_args=%s",
-              tname, decision, json.dumps(targs))
-
-    if decision == "approve":
-        hlog.info("── HITL APPROVED ── executing %s", tname)
-        return _run_tool(tool, targs), True
-
-    hlog.warning("── HITL REJECTED ── action=%s was NOT executed", tname)
-    return (
-        f"Human REJECTED the '{tname}' action. Do not perform it; "
-        "explain to the customer that you can't proceed and offer alternatives.",
-        False,
-    )
-
-
 def _save_episode_safe(store, customer_id: str, summary: str) -> None:
     try:
         save_episode(store, customer_id, summary[:500])
     except Exception:  # noqa: BLE001
         pass
+
+
+def build_tool_agent_node(
+    *,
+    name: str,
+    system: str,
+    customer_note: str,
+    admin_note: str,
+    base_tools: Sequence[BaseTool],
+    admin_tools: Sequence[BaseTool],
+):
+    """Build a worker node: scope-check → pick tools/prompt by role → run_tool_agent.
+
+    account_agent and billing_agent are identical apart from their prompts and
+    tool lists, so both are built from this one factory.
+    """
+
+    def node(state: CopilotState) -> dict:
+        last = state["messages"][-1].content if state["messages"] else ""
+        if customer_scope_violation(last):
+            return {"messages": [AIMessage(SCOPE_REFUSAL)], "answer": SCOPE_REFUSAL}
+        admin = _is_admin()
+        tools = list(base_tools) + list(admin_tools) if admin else list(base_tools)
+        prompt = system + (admin_note if admin else customer_note)
+        return run_tool_agent(state, name=name, system_prompt=prompt, tools=tools)
+
+    return node

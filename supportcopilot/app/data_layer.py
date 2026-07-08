@@ -193,16 +193,19 @@ def reactivate_account(customer_id: str) -> str:
     if not rows:
         return f"ERROR: customer {customer_id} not found."
     old_status = rows[0]["status"]
-    # Restore to Pro plan on reactivation (standard default).
+    # Restore to Pro plan on reactivation (standard default); price comes from
+    # the plans table so it can never drift from what's actually charged.
+    plan_rows = _q("SELECT monthly_price FROM plans WHERE name = 'Pro'")
+    price = float(plan_rows[0]["monthly_price"]) if plan_rows else 0.0
     _run(
-        "UPDATE customers SET status='active', plan='Pro', monthly_charge=29.0 WHERE id=%s",
-        (customer_id,),
+        "UPDATE customers SET status='active', plan='Pro', monthly_charge=%s WHERE id=%s",
+        (price, customer_id),
     )
     _log_event(customer_id, "reactivation",
                f"Account reactivated (was {old_status})",
                old_value=old_status, new_value="active")
     return (
-        f"Account {customer_id} has been reactivated on the Pro plan ($29.00/month). "
+        f"Account {customer_id} has been reactivated on the Pro plan (${price:.2f}/month). "
         "A confirmation email has been sent."
     )
 

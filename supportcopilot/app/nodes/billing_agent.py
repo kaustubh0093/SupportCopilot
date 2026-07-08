@@ -1,13 +1,7 @@
-
 from __future__ import annotations
 
-from langgraph.config import get_config
-
-from langchain_core.messages import AIMessage
-
-from app.agent_runtime import run_tool_agent
-from app.state import CopilotState
-from app.tools import BILLING_TOOLS, ADMIN_TOOLS, SCOPE_REFUSAL, customer_scope_violation
+from app.agent_runtime import build_tool_agent_node
+from app.tools import ADMIN_TOOLS, BILLING_TOOLS
 
 SYSTEM = (
     "You are a billing support agent for SupportCopilot. "
@@ -42,17 +36,18 @@ ADMIN_NOTE = (
     "- You assist an internal admin and MAY look up ANY customer. To see another customer's "
     "invoices, call find_customer(name) then lookup_customer_invoices(id). If a target "
     "customer is already selected, lookup_invoices already points at them.\n"
-    "- Still NEVER state invoice data from memory — only from tool results."
+    "- Still NEVER state invoice data from memory — only from tool results.\n"
+    "- READ-ONLY: you are NOT permitted to issue refunds. Do NOT call issue_refund for a "
+    "customer under any circumstances — the tool will refuse the action anyway. If the "
+    "admin asks to issue one, tell them admins can only view billing information, and the "
+    "customer must request the refund themselves."
 )
 
-
-def billing_agent_node(state: CopilotState) -> dict:
-    result = state["messages"][-1].content if state["messages"] else ""
-    if customer_scope_violation(result):
-        return {"messages": [AIMessage(SCOPE_REFUSAL)], "answer": SCOPE_REFUSAL}
-    is_admin = get_config().get("configurable", {}).get("role") == "admin"
-    tools = BILLING_TOOLS + ADMIN_TOOLS if is_admin else BILLING_TOOLS
-    system = SYSTEM + (ADMIN_NOTE if is_admin else CUSTOMER_NOTE)
-    return run_tool_agent(
-        state, name="billing_agent", system_prompt=system, tools=tools
-    )
+billing_agent_node = build_tool_agent_node(
+    name="billing_agent",
+    system=SYSTEM,
+    customer_note=CUSTOMER_NOTE,
+    admin_note=ADMIN_NOTE,
+    base_tools=BILLING_TOOLS,
+    admin_tools=ADMIN_TOOLS,
+)

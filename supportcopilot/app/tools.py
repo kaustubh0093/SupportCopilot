@@ -1,41 +1,13 @@
 """Tools for the customer support agent (NB 04, 08)."""
 from __future__ import annotations
 
+import re as _re
+
 from langchain_core.tools import tool
-from langgraph.config import get_config
 
 from app import data_layer
-
-
-def _cfg() -> dict:
-    try:
-        return get_config()["configurable"]
-    except Exception:  # noqa: BLE001 - outside a graph run (e.g. unit test)
-        return {}
-
-
-def _role() -> str:
-    return _cfg().get("role", "customer")
-
-
-def _customer_id() -> str:
-    """The customer the tools act on.
-
-    - customer role: always their own logged-in id (cannot target others).
-    - admin role: the target_customer_id they're inspecting, else their own.
-    """
-    cfg = _cfg()
-    own = cfg.get("customer_id", "demo")
-    if _role() == "admin":
-        return cfg.get("target_customer_id") or own
-    return own
-
-
-def _is_admin() -> bool:
-    return _role() == "admin"
-
-
-import re as _re
+from app.config import settings
+from app.context import customer_id as _customer_id, cfg as _cfg, is_admin as _is_admin
 
 _CUST_ID_RE = _re.compile(r"\bcust-\d{3,}\b", _re.IGNORECASE)
 SCOPE_REFUSAL = "I can only access your own account, not other customers' accounts."
@@ -83,13 +55,6 @@ def lookup_invoices(limit: int = 10) -> str:
     )
 
 
-# Refund policy: a refund is only allowed when the requested amount matches a
-# real, non-refunded invoice on the account AND that invoice is over this
-# threshold. Checked here (not just in the prompt) so eligibility is enforced
-# deterministically and BEFORE the human-approval gate is ever reached.
-REFUND_MIN_INVOICE = 50.0
-
-
 @tool
 def issue_refund(amount: float, reason: str) -> str:
     """Issue a refund to the customer. RISKY: requires human approval.
@@ -102,6 +67,8 @@ def issue_refund(amount: float, reason: str) -> str:
         amount: refund amount in dollars.
         reason: short justification for the refund (for the audit trail).
     """
+    if _is_admin():
+        return "PERMISSION DENIED: admins have read-only access and cannot issue refunds."
     cid = _customer_id()
     invoices = data_layer.get_invoices(cid, limit=50)
 
@@ -115,13 +82,13 @@ def issue_refund(amount: float, reason: str) -> str:
         return (
             str(inv.get("status", "")).lower() != "refunded"
             and abs(amt - float(amount)) < 0.01
-            and amt > REFUND_MIN_INVOICE
+            and amt > settings.refund_min_invoice
         )
 
     if not any(_matches(inv) for inv in invoices):
         return (
             f"NOT ELIGIBLE: This account has no refundable invoice of ${float(amount):.2f}. "
-            f"Refunds are only available for invoices over ${REFUND_MIN_INVOICE:.0f}, "
+            f"Refunds are only available for invoices over ${settings.refund_min_invoice:.0f}, "
             "and the amount must match an existing charge. Tell the customer they are "
             "not eligible for this refund and do NOT attempt the refund."
         )
@@ -171,6 +138,8 @@ def change_plan(new_plan: str) -> str:
     Args:
         new_plan: target plan name, e.g. 'Pro', 'Free', 'Enterprise'.
     """
+    if _is_admin():
+        return "PERMISSION DENIED: admins have read-only access and cannot change a customer's plan."
     return data_layer.change_plan(_customer_id(), new_plan)
 
 
@@ -181,6 +150,8 @@ def cancel_account(confirm_reason: str) -> str:
     Args:
         confirm_reason: why the customer wants to cancel (for the audit trail).
     """
+    if _is_admin():
+        return "PERMISSION DENIED: admins have read-only access and cannot cancel an account."
     result = data_layer.cancel_account(_customer_id())
     return f"{result} (reason: {confirm_reason})"
 
@@ -188,6 +159,8 @@ def cancel_account(confirm_reason: str) -> str:
 @tool
 def reactivate_account() -> str:
     """Reactivate a previously cancelled or suspended account. RISKY: requires human approval."""
+    if _is_admin():
+        return "PERMISSION DENIED: admins have read-only access and cannot reactivate an account."
     return data_layer.reactivate_account(_customer_id())
 
 

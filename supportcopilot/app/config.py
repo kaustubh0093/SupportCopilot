@@ -52,6 +52,11 @@ class Settings:
     summary_trigger_messages: int = int(os.environ.get("SUMMARY_TRIGGER_MESSAGES", "12"))
     summary_keep_recent: int = int(os.environ.get("SUMMARY_KEEP_RECENT", "4"))
     recursion_limit: int = int(os.environ.get("RECURSION_LIMIT", "25"))
+    max_routes: int = int(os.environ.get("MAX_ROUTES", "2"))                   # triage re-route cap
+    policy_review_interval: int = int(os.environ.get("POLICY_REVIEW_INTERVAL", "10"))  # AI turns between policy proposals
+
+    # --- Business rules ---
+    refund_min_invoice: float = float(os.environ.get("REFUND_MIN_INVOICE", "50.0"))
 
     @property
     def pg_dsn(self) -> str:

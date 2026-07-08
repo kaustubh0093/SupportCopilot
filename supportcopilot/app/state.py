@@ -5,7 +5,7 @@ with the fields the copilot needs across nodes.
 """
 from __future__ import annotations
 
-from typing import Dict, List, Optional
+from typing import List
 
 from langgraph.graph import MessagesState
 

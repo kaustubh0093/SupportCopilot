@@ -13,7 +13,6 @@ from app.logger import triage_log as log
 from app.state import CopilotState
 
 Category = Literal["billing", "technical", "account", "general"]
-_MAX_ROUTES = 2
 
 
 class Triage(BaseModel):
@@ -63,8 +62,10 @@ def triage_node(state: CopilotState) -> dict:
         "Decide using these rules, in order:\n"
         "1. If the customer asks about THEIR OWN account data — their plan, their charges, "
         "their invoices, their seats, their status, their payment method — route to 'account' "
-        "(plan/seats/status questions) or 'billing' (invoice/charge/payment questions). "
-        "This applies to READS ('what is my plan?', 'show my invoices') AND actions "
+        "(plan/seats/status/payment-method questions) or 'billing' (invoice/charge history, "
+        "disputing a charge, or requesting a refund). Payment method (which card/method is on "
+        "file) is ALWAYS 'account', never 'billing' — it comes from get_account_plan, not "
+        "invoices. This applies to READS ('what is my plan?', 'show my invoices') AND actions "
         "('change my plan', 'refund this'). These answers come from the customer's record, NOT the knowledge base.\n"
         "1b. ADMIN ROSTER/REPORTING queries that ask for a LIST of customers, or about ANOTHER "
         "named customer's account — e.g. 'list customers on the Free plan', 'who is on Business?', "
@@ -79,10 +80,10 @@ def triage_node(state: CopilotState) -> dict:
         "knowledge base, NOT the customer's record. "
         "Key test: a refund REQUEST/ACTION on the customer's own charge → billing; a question "
         "ABOUT the refund process, timing, or policy → technical.\n\n"
-        "billing   = the customer's own charges/invoices/payments — view invoices, issue a refund, dispute a charge\n"
+        "billing   = the customer's own charges/invoices — view invoices, issue a refund, dispute a charge\n"
         "technical = generic how-to questions, procedural steps, errors, troubleshooting (answer from knowledge base)\n"
-        "account   = subscription/plan data — view/change plan, seats, cancel, reactivate, plan selection replies, "
-        "AND admin roster queries listing customers by plan (e.g. 'customers on the Business plan')\n"
+        "account   = subscription/plan data — view/change plan, seats, cancel, reactivate, payment method on file, "
+        "plan selection replies, AND admin roster queries listing customers by plan (e.g. 'customers on the Business plan')\n"
         "general   = greetings, out-of-scope, anything else\n"
         f"{context_section}"
         f"\nLatest message: {last}"
@@ -153,7 +154,7 @@ def route_from_triage(
 def route_from_assess(
     state: CopilotState,
 ) -> Literal["billing_agent", "rag", "account_agent", "general", "__end__"]:
-    if state.get("route_count", 0) >= _MAX_ROUTES:
+    if state.get("route_count", 0) >= settings.max_routes:
         return "__end__"
     if not state.get("answer"):
         return route_from_triage(state)

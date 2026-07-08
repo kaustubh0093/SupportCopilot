@@ -4,14 +4,12 @@ import logging
 
 from langgraph.config import get_config, get_store
 
+from app.config import settings
 from app.llm import get_llm
 from app.memory import save_episode, get_policy, set_policy
 from app.state import CopilotState
 
 log = logging.getLogger(__name__)
-
-# How many AI turns between policy-refinement proposals.
-_POLICY_REVIEW_INTERVAL = 10
 
 
 def reflect_node(state: CopilotState) -> dict:
@@ -43,7 +41,7 @@ def _reflect(state: CopilotState) -> None:
 
     # 2. Policy-refinement proposal (infrequent, gated).
     ai_turn_count = sum(1 for m in state["messages"] if m.type == "ai")
-    if ai_turn_count % _POLICY_REVIEW_INTERVAL != 0 or ai_turn_count == 0:
+    if ai_turn_count % settings.policy_review_interval != 0 or ai_turn_count == 0:
         return
 
     current_policy = get_policy(store)

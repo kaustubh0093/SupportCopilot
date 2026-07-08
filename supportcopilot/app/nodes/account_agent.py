@@ -1,12 +1,7 @@
 from __future__ import annotations
 
-from langgraph.config import get_config
-
-from langchain_core.messages import AIMessage
-
-from app.agent_runtime import run_tool_agent
-from app.state import CopilotState
-from app.tools import ACCOUNT_TOOLS, ADMIN_TOOLS, SCOPE_REFUSAL, customer_scope_violation
+from app.agent_runtime import build_tool_agent_node
+from app.tools import ACCOUNT_TOOLS, ADMIN_TOOLS
 
 SYSTEM = (
     "You are an account-management agent for SupportCopilot. "
@@ -57,18 +52,19 @@ ADMIN_NOTE = (
     "(get_account_plan, lookup_invoices) already point at that customer.\n"
     "- For roster/reporting questions about a whole plan (e.g. 'who is on the Free "
     "plan?', 'list all Enterprise customers'), call list_customers_by_plan(plan).\n"
-    "- Still NEVER state plan/price/invoice data from memory — only from tool results."
+    "- Still NEVER state plan/price/invoice data from memory — only from tool results.\n"
+    "- READ-ONLY: you are NOT permitted to change a customer's plan, cancel, or reactivate "
+    "an account. Do NOT call change_plan, cancel_account, or reactivate_account for a "
+    "customer under any circumstances — those tools will refuse the action anyway. If the "
+    "admin asks to make such a change, tell them admins can only view account information, "
+    "and the customer must make the request themselves."
 )
 
-
-def account_agent_node(state: CopilotState) -> dict:
-    last = state["messages"][-1].content if state["messages"] else ""
-    if customer_scope_violation(last):
-        return {"messages": [AIMessage(SCOPE_REFUSAL)], "answer": SCOPE_REFUSAL}
-    is_admin = get_config().get("configurable", {}).get("role") == "admin"
-    tools = ACCOUNT_TOOLS + ADMIN_TOOLS if is_admin else ACCOUNT_TOOLS
-    system = SYSTEM + (ADMIN_NOTE if is_admin else CUSTOMER_NOTE)
-    return run_tool_agent(
-        state, name="account_agent", system_prompt=system, tools=tools
-    )
- 
+account_agent_node = build_tool_agent_node(
+    name="account_agent",
+    system=SYSTEM,
+    customer_note=CUSTOMER_NOTE,
+    admin_note=ADMIN_NOTE,
+    base_tools=ACCOUNT_TOOLS,
+    admin_tools=ADMIN_TOOLS,
+)

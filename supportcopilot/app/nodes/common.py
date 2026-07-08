@@ -8,13 +8,10 @@ from __future__ import annotations
 from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
 from langgraph.config import get_config, get_store
 
+from app.context import customer_id as _customer_id
 from app.llm import get_llm
 from app.memory import build_memory_block, get_policy, save_fact
 from app.state import CopilotState
-
-
-def _customer_id() -> str:
-    return get_config()["configurable"].get("customer_id", "demo")
 
 
 def recall_memory_node(state: CopilotState) -> dict:

@@ -1,15 +1,4 @@
-"""Per-invocation token accounting.
 
-A single ``UsageTracker`` callback handler is attached to a graph ``invoke``
-call. It catches every LLM response across all nodes and the RAG subgraph
-(LangChain fans the callback down into nested runs automatically), sums the
-token usage, and exposes per-call and total figures.
-
-Groq returns usage on each ``ChatGroq`` response. LangChain normalises it onto
-``LLMResult.llm_output['token_usage']`` (and per-generation
-``usage_metadata``); we read whichever is present so this keeps working if the
-provider changes.
-"""
 from __future__ import annotations
 
 import logging
